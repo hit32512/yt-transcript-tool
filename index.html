@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube 逐字稿提取器</title>
+  <!-- 引入 GSAP 動畫庫 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <style>
+    /* ================= 1. 多主題配色變數 (借鏡 theme-factory) ================= */
+    :root, [data-theme="dark"] {
+      --bg: #0f1117;
+      --surface: #181b24;
+      --surface-hover: #222634;
+      --border: #2a2f3f;
+      --text: #e6e9f0;
+      --text-muted: #949ba8;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --highlight-bg: rgba(99, 102, 241, 0.18);
+    }
+    [data-theme="sepia"] {
+      --bg: #f4efe6;
+      --surface: #fbf8f3;
+      --surface-hover: #efe8dc;
+      --border: #dfd6c7;
+      --text: #3d352e;
+      --text-muted: #7a6f64;
+      --accent: #b45309;
+      --accent-hover: #92400e;
+      --highlight-bg: rgba(180, 83, 9, 0.14);
+    }
+    [data-theme="light"] {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-hover: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --highlight-bg: rgba(37, 99, 235, 0.12);
+    }
+    [data-theme="forest"] {
+      --bg: #0d1612;
+      --surface: #14221c;
+      --surface-hover: #1c2f27;
+      --border: #243b31;
+      --text: #e2ece7;
+      --text-muted: #8ca398;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --highlight-bg: rgba(16, 185, 129, 0.18);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      transition: background 0.25s, color 0.25s;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ================= 2. 頂部導覽與輸入區 ================= */
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      padding: 16px 24px;
+    }
+    .header-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .theme-group {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .theme-btn {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .theme-btn.active, .theme-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .search-bar {
+      max-width: 1280px;
+      width: 100%;
+      margin: 20px auto 0;
+      padding: 0 24px;
+    }
+    .input-box {
+      display: flex;
+      gap: 10px;
+      background: var(--surface);
+      padding: 8px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+    .input-box input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-size: 1rem;
+      padding: 10px 12px;
+      outline: none;
+    }
+    /* 放大按鈕點擊範圍 (借鏡 Impeccable 規範) */
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 0 20px;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:active { transform: scale(0.98); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    /* ================= 3. 主工作區：左影右文 ================= */
+    main {
+      max-width: 1280px;
+      width: 100%;
+      margin: 20px auto;
+      padding: 0 24px 32px;
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 24px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .player-wrapper {
+      position: sticky;
+      top: 20px;
+    }
+    .video-aspect {
+      position: relative;
+      width: 100%;
+      padding-top: 56.25%;
+      background: #000;
+    }
+    .video-aspect iframe, .video-placeholder {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .video-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #888;
+      gap: 10px;
+      font-size: 0.95rem;
+    }
+    .player-tip {
+      padding: 14px 18px;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* 右側逐字稿控制列 */
+    .transcript-toolbar {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .filter-input {
+      min-height: 38px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.9rem;
+      width: 200px;
+    }
+    .action-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 38px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-secondary:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .transcript-list {
+      max-height: 68vh;
+      overflow-y: auto;
+      padding: 10px;
+      scroll-behavior: smooth;
+    }
+    .cue-item {
+      display: flex;
+      gap: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.18s;
+      align-items: flex-start;
+    }
+    .cue-item:hover { background: var(--surface-hover); }
+    .cue-item.active {
+      background: var(--highlight-bg);
+      border-left: 3px solid var(--accent);
+    }
+    .cue-time {
+      flex-shrink: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--bg);
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      margin-top: 2px;
+    }
+    .cue-text {
+      font-size: 0.98rem;
+      color: var(--text);
+    }
+
+    .status-box {
+      padding: 48px 24px;
+      text-align: center;
+      color: var(--text-muted);
+    }
+    .error-text { color: #ef4444; font-weight: 500; }
+
+    /* Toast 提示 */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--accent);
+      color: #fff;
+      padding: 12px 20px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <!-- SVG 圖示 -->
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="4" width="20" height="16" rx="3"></rect>
+          <path d="M10 9l5 3-5 3V9z" fill="currentColor"></path>
+        </svg>
+        <span>YT 影片逐字稿工作站</span>
+      </div>
+      <div class="theme-group" aria-label="配色主題切換">
+        <button class="theme-btn active" data-set-theme="dark">暗夜</button>
+        <button class="theme-btn" data-set-theme="sepia">護眼米</button>
+        <button class="theme-btn" data-set-theme="light">純淨白</button>
+        <button class="theme-btn" data-set-theme="forest">森綠</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="search-bar">
+    <form class="input-box" id="fetchForm">
+      <input
+        type="text"
+        id="urlInput"
+        placeholder="貼上 YouTube 影片網址，例如：https://www.youtube.com/watch?v=..."
+        required
+      />
+      <button type="submit" class="btn-primary" id="submitBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>提取逐字稿</span>
+      </button>
+    </form>
+  </section>
+
+  <main>
+    <!-- 左側：YouTube 播放器 -->
+    <div class="card player-wrapper">
+      <div class="video-aspect" id="playerContainer">
+        <div class="video-placeholder" id="videoPlaceholder">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <span>貼上網址後，影片將顯示於此</span>
+        </div>
+        <div id="ytPlayer"></div>
+      </div>
+      <div class="player-tip">
+        <span>點擊右側任一句逐字稿，可立即跳轉播放</span>
+        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+          <input type="checkbox" id="autoScrollCheck" checked />
+          <span>自動跟隨捲動</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 右側：逐字稿清單與匯出 -->
+    <div class="card">
+      <div class="transcript-toolbar">
+        <input type="text" class="filter-input" id="searchFilter" placeholder="搜尋逐字稿關鍵字..." />
+        <div class="action-group">
+          <button type="button" class="btn-secondary" id="copyPlainBtn">複製純文字</button>
+          <button type="button" class="btn-secondary" id="copyTimeBtn">複製含時間軸</button>
+          <button type="button" class="btn-secondary" id="downloadTxtBtn">下載 .TXT</button>
+          <button type="button" class="btn-secondary" id="downloadSrtBtn">下載 .SRT</button>
+        </div>
+      </div>
+      <div class="transcript-list" id="transcriptList">
+        <div class="status-box">尚未載入逐字稿，請在上方輸入 YouTube 連結</div>
+      </div>
+    </div>
+  </main>
+
+  <div class="toast" id="toast">已複製到剪貼簿</div>
+
+  <!-- YouTube IFrame Player API -->
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    let ytPlayer = null;
+    let ytApiReady = false;
+    let currentTranscript = [];
+    let syncTimer = null;
+
+    function onYouTubeIframeAPIReady() {
+      ytApiReady = true;
+    }
+
+    // 1. 解析各種 YouTube 網址格式
+    function extractVideoId(url) {
+      const regExp = /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
+      const match = url.trim().match(regExp);
+      return match ? match[1] : null;
+    }
+
+    // 秒數格式化為 MM:SS 或 HH:MM:SS
+    function formatTime(sec) {
+      const total = Math.floor(Number(sec));
+      const h = Math.floor(total / 3600);
+      const m = Math.floor((total % 3600) / 60);
+      const s = total % 60;
+      if (h > 0) {
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    // SRT 時間格式 00:01:23,450
+    function formatSrtTime(sec) {
+      const num = Number(sec);
+      const h = Math.floor(num / 3600);
+      const m = Math.floor((num % 3600) / 60);
+      const s = Math.floor(num % 60);
+      const ms = Math.round((num - Math.floor(num)) * 1000);
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      gsap.killTweensOf(toast);
+      gsap.to(toast, { opacity: 1, y: 0, duration: 0.25 });
+      gsap.to(toast, { opacity: 0, y: 10, duration: 0.3, delay: 2 });
+    }
+
+    // 2. 主題切換
+    document.querySelectorAll('.theme-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.theme-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.documentElement.setAttribute('data-theme', btn.dataset.setTheme);
+      });
+    });
+
+    // 3. 載入 YouTube 播放器
+    function loadYouTubePlayer(videoId) {
+      document.getElementById('videoPlaceholder').style.display = 'none';
+      if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
+        ytPlayer.loadVideoById(videoId);
+        return;
+      }
+      if (ytApiReady) {
+        ytPlayer = new YT.Player('ytPlayer', {
+          videoId: videoId,
+          playerVars: { rel: 0, modestbranding: 1 },
+          events: {
+            onStateChange: (e) => {
+              if (e.data === YT.PlayerState.PLAYING) startSyncLoop();
+              else stopSyncLoop();
+            }
+          }
+        });
+      }
+    }
+
+    // 4. 播放進度與逐字稿同步高亮
+    function startSyncLoop() {
+      stopSyncLoop();
+      syncTimer = setInterval(() => {
+        if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
+        const now = ytPlayer.getCurrentTime();
+        let activeIndex = -1;
+        for (let i = 0; i < currentTranscript.length; i++) {
+          if (now >= Number(currentTranscript[i].start)) activeIndex = i;
+          else break;
+        }
+        document.querySelectorAll('.cue-item').forEach((el) => {
+          const idx = Number(el.dataset.index);
+          if (idx === activeIndex) {
+            if (!el.classList.contains('active')) {
+              el.classList.add('active');
+              if (document.getElementById('autoScrollCheck').checked) {
+                el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              }
+            }
+          } else {
+            el.classList.remove('active');
+          }
+        });
+      }, 300);
+    }
+
+    function stopSyncLoop() {
+      if (syncTimer) clearInterval(syncTimer);
+    }
+
+    // 5. 渲染逐字稿清單（含 GSAP 進場動畫）
+    function renderTranscript(list) {
+      const container = document.getElementById('transcriptList');
+      if (!list.length) {
+        container.innerHTML = `<div class="status-box">找不到符合關鍵字的內容</div>`;
+        return;
+      }
+      container.innerHTML = list.map(item => `
+        <div class="cue-item" data-index="${item.origIndex}" data-start="${item.start}">
+          <span class="cue-time">${formatTime(item.start)}</span>
+          <span class="cue-text">${item.text}</span>
+        </div>
+      `).join('');
+
+      gsap.from('.cue-item', {
+        opacity: 0,
+        y: 8,
+        duration: 0.25,
+        stagger: 0.015,
+        clearProps: 'all'
+      });
+
+      container.querySelectorAll('.cue-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const sec = Number(el.dataset.start);
+          if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
+            ytPlayer.seekTo(sec, true);
+            ytPlayer.playVideo();
+          }
+        });
+      });
+    }
+
+    // 6. 送出網址並呼叫後端 API
+    document.getElementById('fetchForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const url = document.getElementById('urlInput').value;
+      const videoId = extractVideoId(url);
+      const listEl = document.getElementById('transcriptList');
+      const btn = document.getElementById('submitBtn');
+
+      if (!videoId) {
+        listEl.innerHTML = `<div class="status-box error-text">網址格式不正確，請貼上有效的 YouTube 影片連結</div>`;
+        return;
+      }
+
+      loadYouTubePlayer(videoId);
+      btn.disabled = true;
+      listEl.innerHTML = `<div class="status-box">正在提取字幕中，請稍候...</div>`;
+
+      try {
+        const res = await fetch(`/api/transcript?videoId=${videoId}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '提取失敗');
+
+        currentTranscript = data.transcript.map((item, idx) => ({ ...item, origIndex: idx }));
+        renderTranscript(currentTranscript);
+        showToast(`成功載入 ${currentTranscript.length} 句逐字稿`);
+      } catch (err) {
+        listEl.innerHTML = `<div class="status-box error-text">${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // 7. 關鍵字即時過濾
+    document.getElementById('searchFilter').addEventListener('input', (e) => {
+      const kw = e.target.value.trim().toLowerCase();
+      if (!kw) return renderTranscript(currentTranscript);
+      const filtered = currentTranscript.filter(item => item.text.toLowerCase().includes(kw));
+      renderTranscript(filtered);
+    });
+
+    // 8. 複製與下載匯出功能
+    document.getElementById('copyPlainBtn').addEventListener('click', () => {
+      if (!currentTranscript.length) return;
+      const text = currentTranscript.map(i => i.text).join('\n');
+      navigator.clipboard.writeText(text);
+      showToast('已複製純文字逐字稿');
+    });
+
+    document.getElementById('copyTimeBtn').addEventListener('click', () => {
+      if (!currentTranscript.length) return;
+      const text = currentTranscript.map(i => `[${formatTime(i.start)}] ${i.text}`).join('\n');
+      navigator.clipboard.writeText(text);
+      showToast('已複製含時間軸逐字稿');
+    });
+
+    function triggerDownload(filename, content) {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    document.getElementById('downloadTxtBtn').addEventListener('click', () => {
+      if (!currentTranscript.length) return;
+      const text = currentTranscript.map(i => `[${formatTime(i.start)}] ${i.text}`).join('\n');
+      triggerDownload('transcript.txt', text);
+    });
+
+    document.getElementById('downloadSrtBtn').addEventListener('click', () => {
+      if (!currentTranscript.length) return;
+      const srt = currentTranscript.map((item, idx) => {
+        const start = formatSrtTime(item.start);
+        const end = formatSrtTime(Number(item.start) + Number(item.duration || 2));
+        return `${idx + 1}\n${start} --> ${end}\n${item.text}\n`;
+      }).join('\n');
+      triggerDownload('subtitles.srt', srt);
+    });
+  </script>
+</body>
+</html>
